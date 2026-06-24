@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Full Page Canvas Grid</title>
+    <style>
+        /* 1. Global Reset to eliminate all scrollbars and margins */
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden; /* Prevent scrollbars */
+            background-color: #121212; /* Match the dark theme */
+        }
+
+        /* 2. Lock the canvas block */
+        canvas {
+            display: block; /* Removes inline ghost margins */
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- The Canvas Element -->
+    <canvas id="gridCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gridCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Configuration
+        const CELL_SIZE = 80;
+        const GRID_COLOR = '#2a2a2a';
+        
+        // Colors from your video
+        const COLOR_PURPLE = '#9D00FF';
+        const COLOR_WHITE = '#FFFFFF';
+        const COLOR_CYAN = '#00FFCC';
+
+        let cols, rows;
+        let gridData = [];
+        
+        // Animation State Management
+        const activeCells = new Map();
+        let currentHoverKey = null;
+        
+        const STAY_DURATION = 1000000000; // milliseconds to stay before moving
+        const MOVE_SPEED = 2; // pixels to move left per frame
+
+        // Handle resizing seamlessly
+        function resize() {
+            // Get actual CSS pixels
+            const width = window.innerWidth;
+            const height = window.innerHeight;
+
+            // Handle High-DPI (Retina) displays for crisp rendering
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = width * dpr;
+            canvas.height = height * dpr;
+            
+            // Normalize coordinate system to use CSS pixels
+            ctx.scale(dpr, dpr);
+
+            // Calculate grid dimensions based on new size
+            cols = Math.ceil(width / CELL_SIZE);
+            rows = Math.ceil(height / CELL_SIZE);
+
+            // Re-initialize grid data on resize (for demo purposes)
+            initGrid();
+        }
+
+        // Initialize dummy data simulating your video's layout
+        function initGrid() {
+            gridData = [];
+            for (let c = 0; c < cols; c++) {
+                gridData[c] = [];
+                for (let r = 0; r < rows; r++) {
+                    // Generate a pattern for every cell so it's ready when hovered
+                    gridData[c][r] = generateRandomPattern();
+                }
+            }
+        }
+
+        // Generates the 8x8 pixel sub-patterns seen in your video
+        function generateRandomPattern() {
+            const pattern = [];
+            for(let i=0; i<64; i++) {
+                let colorType = Math.random();
+                if (colorType > 0.8) pattern.push(COLOR_WHITE);
+                else if (colorType > 0.75) pattern.push(COLOR_CYAN);
+                else pattern.push(COLOR_PURPLE);
+            }
+            return pattern;
+        }
+
+        // Draw the background grid lines
+        function drawGrid() {
+            ctx.strokeStyle = GRID_COLOR;
+            ctx.lineWidth = 1;
+
+            // Vertical lines
+            for (let x = 0; x <= window.innerWidth; x += CELL_SIZE) {
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, window.innerHeight);
+                ctx.stroke();
+            }
+
+            // Horizontal lines
+            for (let y = 0; y <= window.innerHeight; y += CELL_SIZE) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(window.innerWidth, y);
+                ctx.stroke();
+            }
+        }
+
+        // Render the active cells
+        function updateAndDrawCells() {
+            const now = Date.now();
+            
+            for (let [key, cell] of activeCells.entries()) {
+                // State transitions
+                if (cell.state === 'STAY') {
+                    if (now - cell.leaveTime > STAY_DURATION) {
+                        cell.state = 'MOVE';
+                    }
+                } else if (cell.state === 'MOVE') {
+                    cell.offsetX += MOVE_SPEED; // Move to the right
+                    
+                    // Remove if it has completely slid out of the cell
+                    if (cell.offsetX >= CELL_SIZE) {
+                        activeCells.delete(key);
+                        continue;
+                    }
+                }
+
+                // Draw the cell
+                if (cell.pattern) {
+                    ctx.save(); // Save context to isolate opacity changes and clipping
+                    
+                    // --- NEW: Constrain the drawing inside the cell's original boundary ---
+                    ctx.beginPath();
+                    ctx.rect(cell.col * CELL_SIZE, cell.row * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                    ctx.clip();
+                    // ----------------------------------------------------------------------
+
+                    // Draw fully opaque (no fading out)
+                    ctx.globalAlpha = 1; 
+                    
+                    const cellX = cell.col * CELL_SIZE + cell.offsetX;
+                    const cellY = cell.row * CELL_SIZE;
+                    
+                    // Fill base purple
+                    ctx.fillStyle = COLOR_PURPLE;
+                    ctx.fillRect(cellX, cellY, CELL_SIZE, CELL_SIZE);
+
+                    // Draw sub-pixels (8x8 grid inside the main cell)
+                    const subPixelSize = CELL_SIZE / 8;
+                    for (let i = 0; i < 64; i++) {
+                        const subX = cellX + (i % 8) * subPixelSize;
+                        const subY = cellY + Math.floor(i / 8) * subPixelSize;
+                        
+                        if (cell.pattern[i] !== COLOR_PURPLE) {
+                            ctx.fillStyle = cell.pattern[i];
+                            ctx.fillRect(subX, subY, subPixelSize, subPixelSize);
+                        }
+                    }
+
+                    ctx.restore(); // Restore context so grid lines don't fade and clip is removed
+                }
+            }
+        }
+
+        // Main Render Loop
+        function animate() {
+            // Clear screen
+            ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+            // 1. Draw your base grid
+            drawGrid();
+
+            // 2. Draw and update your cell logic
+            updateAndDrawCells();
+            
+            // Loop the animation
+            requestAnimationFrame(animate);
+        }
+
+        // Setup event listeners
+        window.addEventListener('resize', resize);
+        
+        canvas.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            // Get mouse position relative to canvas
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            
+            // Calculate which grid cell the mouse is in
+            const col = Math.floor(x / CELL_SIZE);
+            const row = Math.floor(y / CELL_SIZE);
+            
+            // Ensure we are inside the grid bounds
+            if (col < 0 || col >= cols || row < 0 || row >= rows) return;
+            
+            const key = `${col},${row}`;
+            
+            // Only update if we entered a NEW cell
+            if (currentHoverKey !== key) {
+                
+                // 1. Tell the OLD cell to start its "Stay" timer
+                if (currentHoverKey && activeCells.has(currentHoverKey)) {
+                    const oldCell = activeCells.get(currentHoverKey);
+                    oldCell.state = 'STAY';
+                    oldCell.leaveTime = Date.now();
+                }
+                
+                currentHoverKey = key;
+                
+                // 2. Add or reset the NEW cell so it locks to the cursor
+                if (!activeCells.has(key)) {
+                    activeCells.set(key, {
+                        col, row,
+                        pattern: gridData[col][row],
+                        state: 'HOVER',
+                        offsetX: 0,
+                        leaveTime: 0
+                    });
+                } else {
+                    const existing = activeCells.get(key);
+                    existing.state = 'HOVER';
+                    existing.offsetX = 0;
+                }
+            }
+        });
+
+        canvas.addEventListener('mouseout', () => {
+            // Clear hover state and tell current cell to start its stay timer
+            if (currentHoverKey && activeCells.has(currentHoverKey)) {
+                const oldCell = activeCells.get(currentHoverKey);
+                oldCell.state = 'STAY';
+                oldCell.leaveTime = Date.now();
+            }
+            currentHoverKey = null;
+        });
+        
+        // Initial Kickoff
+        resize();
+        animate(); // Start the loop instead of drawing once
+
+    </script>
+</body>
+</html>
